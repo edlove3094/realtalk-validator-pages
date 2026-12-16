@@ -63,11 +63,11 @@ async function run(){
   for(let i=1;i<=3;i++){
    if(stopped)break;
    status("Independent validation "+i+"/3…","A separate model pass checks relevance, naturalness and rule compliance.");
-   let mechanical=mechanical(draft);
+   const mechanicalIssues=mechanical(draft);
    let auditText=await ask([{role:"system",content:'You are a strict RealTalk auditor. Reject generic, canned, robotic, irrelevant, forced, invented, too-long or multi-paragraph replies. Return JSON only: {"pass":true/false,"issues":["specific reason"],"revision":"short instruction"}.'},{role:"user",content:"RULES:\n"+rules+"\nCONVERSATION:\n"+source+"\nCANDIDATE:\n"+draft+"\nAudit strictly. Prefer under 15 words."}],.1);
    let audit;try{audit=jsonFrom(auditText)}catch{audit={pass:false,issues:["Could not parse audit"],revision:"Rewrite naturally and specifically in one short paragraph."}}
-   if(audit.pass===true&&mechanical.length===0){approved=true;break;}
-   if(i<3){status("Revising rejected draft…","The writer is responding to the validator's objections.");draft=await ask([{role:"system",content:rules},{role:"user",content:"Conversation:\n"+source+"\nRejected draft:\n"+draft+"\nValidator objections:\n"+[...mechanical,...(audit.issues||[])].join("; ")+"\nRevision instruction:\n"+(audit.revision||"Make it specific, natural and concise.")+"\nReturn only the revised reply."}],.2);}
+   if(audit.pass===true&&mechanicalIssues.length===0){approved=true;break;}
+   if(i<3){status("Revising rejected draft…","The writer is responding to the validator's objections.");draft=await ask([{role:"system",content:rules},{role:"user",content:"Conversation:\n"+source+"\nRejected draft:\n"+draft+"\nValidator objections:\n"+[...mechanicalIssues,...(audit.issues||[])].join("; ")+"\nRevision instruction:\n"+(audit.revision||"Make it specific, natural and concise.")+"\nReturn only the revised reply."}],.2);}
   }
   if(stopped){status("Stopped.","No reply was approved.","bad");$("result").textContent="Stopped by user.";return;}
   if(approved){$("output").value=draft;$("copy").disabled=false;$("result").textContent="Passed the AI critique and basic format checks. Human review is still essential.";status("REALtalk checks passed.","Approved reply ready to copy.","good");}
