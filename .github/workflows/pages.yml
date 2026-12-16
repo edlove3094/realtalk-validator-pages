@@ -17,14 +17,22 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Prepare site without checkout
+        run: |
+          mkdir -p _site
+          curl -fsSL https://raw.githubusercontent.com/edlove3094/realtalk-validator-pages/main/index.html -o _site/index.html
+          test -s _site/index.html
+      - name: Enable GitHub Pages with Actions deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST repos/edlove3094/realtalk-validator-pages/pages -f build_type=workflow || true
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
