@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#171717"><title>RealTalk Validator</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4f1;color:#171717;font:16px system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:24px 16px 48px}h1{margin:0 0 5px;font-size:2rem}.sub,.muted,.small{color:#555;line-height:1.45}.panel{background:white;border:1px solid #ddd;border-radius:14px;padding:17px;margin:14px 0}
+label{display:block;font-weight:700;margin-bottom:9px}textarea{width:100%;min-height:170px;padding:12px;border:1px solid #aaa;border-radius:9px;font:inherit;resize:vertical}#output{min-height:110px;background:#fafaf8}
+.row{display:flex;gap:9px;flex-wrap:wrap;margin-top:11px}button{border:0;border-radius:9px;padding:12px 16px;font:inherit;font-weight:700;background:#171717;color:white}button.secondary{background:#e8e8e5;color:#171717}button:disabled{opacity:.45}
+#status{font-weight:700;margin:12px 0 5px}.good{color:#176b39}.bad{color:#a32222}progress{width:100%;height:10px}.small{font-size:.88rem}li{margin:6px 0}
+</style></head><body><main>
+<h1>RealTalk Validator</h1><p class="sub">One box in. Generate, challenge, revise and validate. Only approved replies are released.</p>
+<section class="panel">
+<label for="input">Her message + relevant conversation context</label>
+<textarea id="input" placeholder="Paste the latest message. Add earlier messages if they matter."></textarea>
+<div class="row"><button id="start">Generate &amp; validate</button><button id="stop" class="secondary" disabled>Stop</button><button id="clear" class="secondary">Clear</button></div>
+<p id="status" aria-live="polite">Ready. The AI model loads on first use.</p><p id="detail" class="muted">Free on-device AI. Requires HTTPS, WebGPU and an initial model download. No API key or subscription.</p><progress id="progress" hidden max="100" value="0"></progress>
+</section>
+<section class="panel"><label for="output">Approved response</label><textarea id="output" readonly placeholder="No draft appears here until it passes."></textarea><div class="row"><button id="copy" class="secondary" disabled>Copy response</button></div><p id="result" class="small">No response approved yet.</p></section>
+<section class="panel"><strong>Important</strong><ul class="small">
+<li>Uses Qwen2.5 0.5B in your browser. The model download is large and needs roughly 1 GB of GPU memory.</li>
+<li>Must run from this HTTPS GitHub Pages website, not from a downloaded file or an in-app file preview.</li>
+<li>iPhone WebGPU support and available memory vary. If it fails on iPhone, try current desktop Chrome or Edge with hardware acceleration.</li>
+<li>A small local model can miss nuance. Its AI critique is not a guarantee; review every reply before sending.</li>
+<li>Your pasted conversation is processed locally by the browser model; it is not sent to an AI API.</li>
+</ul></section></main>
+<script type="module">
+import {CreateMLCEngine} from "https://esm.run/@mlc-ai/web-llm";
+const MODEL="Qwen2.5-0.5B-Instruct-q4f16_1-MLC", $=id=>document.getElementById(id);
+let engine=null, stopped=false;
+const rules=`You are RealTalk, a strict dating-message reply writer.
+Write one natural paragraph, preferably under 15 words. Be warm and personal; subtly flirty only when her message supports it. Address her actual point. No forced questions, generic compliments, canned greetings, clichés, robotic or formal phrasing. Never invent facts, feelings, history, intentions, plans or promises. Match her energy. Serious disclosures get empathy, not flirting. Output only the reply, no labels or alternatives.`;
+function status(a,b="",c=""){ $("status").textContent=a;$("status").className=c;$("detail").textContent=b; }
+async function load(){
+ if(engine)return engine;
+ if(!window.isSecureContext)throw Error("Not a secure HTTPS page. Open the published GitHub Pages address.");
+ if(!navigator.gpu)throw Error("WebGPU is unavailable. Try current desktop Chrome or Edge with hardware acceleration enabled.");
+ const adapter=await navigator.gpu.requestAdapter();if(!adapter)throw Error("No compatible GPU adapter was found.");
+ $("progress").hidden=false;
+ engine=await CreateMLCEngine(MODEL,{initProgressCallback:p=>{$("progress").value=Math.round((p.progress||0)*100);$("detail").textContent=p.text||"Downloading AI model…";}});
+ $("progress").hidden=true;return engine;
+}
+async function ask(messages,temp=.3){
+ const r=await engine.chat.completions.create({messages,temperature:temp,max_tokens:160});
+ return (r.choices?.[0]?.message?.content||"").trim();
+}
+function mechanical(t){
+ const issues=[],words=(t.match(/\b[\p{L}\p{N}’'-]+\b/gu)||[]).length;
+ if(!t)issues.push("empty");
+ if(/[\r\n]/.test(t))issues.push("multiple lines");
+ if(words>=15)issues.push("over 14 words");
+ if((t.match(/\?/g)||[]).length>1)issues.push("multiple questions");
+ if(/\b(as an ai|i hope this message finds you|that's wonderful to hear|you are truly amazing)\b/i.test(t))issues.push("canned wording");
+ return issues;
+}
+function jsonFrom(t){const m=t.match(/\{[\s\S]*\}/);if(!m)throw Error("Validator returned unreadable output.");return JSON.parse(m[0]);}
+async function run(){
+ const source=$("input").value.trim();if(!source){status("Paste her message first.","The input is empty.","bad");return;}
+ $("start").disabled=true;$("stop").disabled=false;$("output").value="";$("copy").disabled=true;$("result").textContent="Working…";stopped=false;
+ try{
+  await load();status("Generating a reply…","Reading the conversation and drafting a response.");
+  let draft=await ask([{role:"system",content:rules},{role:"user",content:"Conversation, latest message last:\n"+source+"\nWrite the reply."}],.45),approved=false;
+  for(let i=1;i<=3;i++){
+   if(stopped)break;
+   status("Independent validation "+i+"/3…","A separate model pass checks relevance, naturalness and rule compliance.");
+   let mechanical=mechanical(draft);
+   let auditText=await ask([{role:"system",content:'You are a strict RealTalk auditor. Reject generic, canned, robotic, irrelevant, forced, invented, too-long or multi-paragraph replies. Return JSON only: {"pass":true/false,"issues":["specific reason"],"revision":"short instruction"}.'},{role:"user",content:"RULES:\n"+rules+"\nCONVERSATION:\n"+source+"\nCANDIDATE:\n"+draft+"\nAudit strictly. Prefer under 15 words."}],.1);
+   let audit;try{audit=jsonFrom(auditText)}catch{audit={pass:false,issues:["Could not parse audit"],revision:"Rewrite naturally and specifically in one short paragraph."}}
+   if(audit.pass===true&&mechanical.length===0){approved=true;break;}
+   if(i<3){status("Revising rejected draft…","The writer is responding to the validator's objections.");draft=await ask([{role:"system",content:rules},{role:"user",content:"Conversation:\n"+source+"\nRejected draft:\n"+draft+"\nValidator objections:\n"+[...mechanical,...(audit.issues||[])].join("; ")+"\nRevision instruction:\n"+(audit.revision||"Make it specific, natural and concise.")+"\nReturn only the revised reply."}],.2);}
+  }
+  if(stopped){status("Stopped.","No reply was approved.","bad");$("result").textContent="Stopped by user.";return;}
+  if(approved){$("output").value=draft;$("copy").disabled=false;$("result").textContent="Passed the AI critique and basic format checks. Human review is still essential.";status("REALtalk checks passed.","Approved reply ready to copy.","good");}
+  else{status("No approved response.","Three attempts failed validation. Nothing is available to copy.","bad");$("result").textContent="No draft released. Add clearer context and try again.";}
+ }catch(e){status("Could not run the AI model.",e?.message||String(e),"bad");$("result").textContent="No response approved.";}
+ finally{$("start").disabled=false;$("stop").disabled=true;$("progress").hidden=true;}
+}
+$("start").onclick=run;$("stop").onclick=()=>stopped=true;
+$("clear").onclick=()=>{$("input").value="";$("output").value="";$("copy").disabled=true;$("result").textContent="No response approved yet.";status("Ready.","Paste her message to begin.");};
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText($("output").value);$("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy response",1200);}catch{$("output").select();document.execCommand("copy");}};
+</script></body></html>
